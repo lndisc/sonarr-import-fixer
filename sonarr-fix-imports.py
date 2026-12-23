@@ -70,13 +70,15 @@ def get_blocked_downloads():
     for item in queue["records"]:
         if item.get("trackedDownloadState") == "importBlocked":
             series_id = item.get("seriesId")
-            if series_id not in blocked:
-                blocked[series_id] = {
+            # One entry per download: a series can have several blocked at once
+            key = (series_id, item.get("outputPath"))
+            if key not in blocked:
+                blocked[key] = {
                     "seriesId": series_id,
                     "outputPath": item.get("outputPath"),
                     "queueIds": []
                 }
-            blocked[series_id]["queueIds"].append(item.get("id"))
+            blocked[key]["queueIds"].append(item.get("id"))
 
     return list(blocked.values())
 
@@ -324,7 +326,7 @@ def main():
         log("No blocked imports found")
         return 0
 
-    log(f"Found {len(blocked)} series with blocked imports")
+    log(f"Found {len(blocked)} downloads with blocked imports")
 
     success = 0
     failed = 0
