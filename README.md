@@ -17,7 +17,10 @@ This container runs a Python script on a configurable interval that:
 3. Detects the video quality from the filename (2160p, 1080p, etc.)
 4. Creates a **hardlink** with the correct Sonarr naming convention directly in the series folder
 5. Triggers a Sonarr rescan
-6. Removes the blocked entry from the queue
+6. Removes the blocked entry from the queue, only if every video of the download is in the library
+
+Episode numbers are read from `S01E05` or `01x05`. If some file of a pack can't be imported, the
+download stays in the queue (and in the logs) so it can be handled by hand.
 
 ## Optional: fix series Jellyfin matched to the wrong show
 

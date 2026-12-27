@@ -92,8 +92,10 @@ def get_episodes(series_id):
 
 def parse_episode_info(filename):
     """Extract season and episode numbers from filename"""
-    # Match patterns like S01E05, S1E5, etc.
-    match = re.search(r'S(\d+)E(\d+)', filename, re.IGNORECASE)
+    # Match patterns like S01E05, S1E5, etc., then 01x05
+    # (exactly two episode digits, so 1920x1080 or 1x264 don't match)
+    match = (re.search(r'S(\d+)E(\d+)', filename, re.IGNORECASE)
+             or re.search(r'(?<!\d)(\d{1,2})x(\d{2})(?!\d)', filename, re.IGNORECASE))
     if match:
         return int(match.group(1)), int(match.group(2))
     return None, None
@@ -114,6 +116,18 @@ def get_video_files(directory):
                 files.append(path)
 
     return files
+
+def get_library_inodes(series_path):
+    """Get (device, inode) of every file already in the series folder"""
+    inodes = set()
+    for root, _, names in os.walk(series_path):
+        for name in names:
+            try:
+                st = os.stat(os.path.join(root, name))
+            except OSError:
+                continue
+            inodes.add((st.st_dev, st.st_ino))
+    return inodes
 
 def generate_sonarr_filename(series, episode, quality="WEBDL-2160p"):
     """Generate filename in Sonarr's naming format"""
@@ -265,9 +279,19 @@ def process_blocked_series(blocked_item):
     log(f"  Found {len(video_files)} video files")
 
     # Process each video file
+    library_inodes = get_library_inodes(series_path)
     success_count = 0
-    for source_file in video_files:
+    already_count = 0
+    seen = set()
+    for source_file in sorted(video_files):
         filename = os.path.basename(source_file)
+
+        # Hardlinked in a previous run or by hand, whatever its name
+        st = os.stat(source_file)
+        if (st.st_dev, st.st_ino) in library_inodes:
+            already_count += 1
+            continue
+
         season, episode = parse_episode_info(filename)
 
         if season is None or episode is None:
@@ -278,6 +302,12 @@ def process_blocked_series(blocked_item):
         if not episode_info:
             log(f"  No episode found for S{season:02d}E{episode:02d}")
             continue
+
+        # Two files claiming the same episode: the second would replace the first
+        if (season, episode) in seen:
+            log(f"  Another file is already S{season:02d}E{episode:02d}, skipping: {filename}")
+            continue
+        seen.add((season, episode))
 
         # Detect quality and generate destination filename
         quality = detect_quality(filename)
@@ -291,6 +321,9 @@ def process_blocked_series(blocked_item):
         if create_hardlink(source_file, dest_path):
             success_count += 1
 
+    if already_count > 0:
+        log(f"  {already_count} files already in the library")
+
     if success_count > 0:
         log(f"  Created {success_count} hardlinks")
 
@@ -302,14 +335,16 @@ def process_blocked_series(blocked_item):
         import time
         time.sleep(2)
 
-        # Remove from queue
-        log(f"  Cleaning queue...")
-        remove_from_queue(queue_ids)
-
-        return True
-    else:
-        log(f"  No hardlinks created, skipping queue cleanup")
+    # Removing any queue item makes Sonarr ignore the whole download, so only
+    # clean it when no file is left behind
+    pending = len(video_files) - success_count - already_count
+    if pending > 0:
+        log(f"  {pending} files not imported, keeping the download in the queue")
         return False
+
+    log(f"  Cleaning queue...")
+    remove_from_queue(queue_ids)
+    return True
 
 def main():
     log("=" * 60)
